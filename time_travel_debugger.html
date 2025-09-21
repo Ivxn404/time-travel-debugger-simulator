@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Time-Travel Debugger Simulator</title>
+  <style>
+    body {background:#161920;color:#fff;font-family:sans-serif;}
+    #panel{position:absolute;right:24px;top:24px;background:#291d2f;padding:18px;min-width:235px;border-radius:16px;font-size:15px;}
+    #maincanvas{margin:42px auto 0;display:block;}
+    button{margin:4px 7px;padding:8px 22px;font-size:15px;border-radius:7px;background:#5bdde0;color:#222;}
+  </style>
+</head>
+<body>
+<canvas id="maincanvas" width="700" height="410"></canvas>
+<div id="panel"></div>
+<script>
+const ctx = document.getElementById("maincanvas").getContext("2d");
+const panel = document.getElementById("panel");
+
+// Fictional code trace (mini-language)
+const code = [
+  [0, 'Set x to 1', {x:1}],
+  [1, 'Add 3 to x', {x:(s)=>s.x+3}],
+  [2, 'If x > 2, fork future:', {}, {fork:[3,6]}],
+  [3, 'Multiply x by 2', {x:(s)=>s.x*2}],
+  [4, 'Set bug to true', {bug:true}],
+  [5, 'END (future 1)'],
+  [6, 'Subtract 4 from x', {x:(s)=>s.x-4}],
+  [7, 'Set bug to false', {bug:false}],
+  [8, 'END (future 2)']
+];
+
+// Timeline management
+let timelines = [
+  {
+    id: 0,
+    trace: [0,1,2,3,4,5],
+    vars: {},
+    parent: null,
+    forkFrom: null,
+    label: 'Main timeline'
+  }
+];
+
+let curBranch = 0, curStep = 0;
+function computeTimeline(branch) {
+  let vars = {x:0,bug:false};
+  branch.vars = [];
+  for(let i=0;i<branch.trace.length;i++){
+    let step = code[branch.trace[i]];
+    let changes = step[2]||{};
+    let copy = {...vars};
+    for(let k in changes){
+      copy[k] = (typeof changes[k]==="function") ? changes[k](vars) : changes[k];
+    }
+    branch.vars.push(copy);
+    vars = {...copy};
+  }
+}
+timelines.forEach(computeTimeline);
+
+function forkTimeline(forkIdx){
+  let branch = timelines[curBranch], atStep = curStep;
+  let forkFromIdx = branch.trace[atStep];
+  let afterFork = code[forkFromIdx][3].fork[forkIdx];
+  let futureTrace = [forkFromIdx];
+  if(afterFork===3) futureTrace.push(3,4,5);
+  if(afterFork===6) futureTrace.push(6,7,8);
+  let newBranch = {
+    id: timelines.length,
+    trace: branch.trace.slice(0,atStep+1).concat(futureTrace.slice(1)),
+    vars: [],
+    parent: curBranch,
+    forkFrom: atStep,
+    label: 'Alternate branch from step '+(atStep+1)
+  };
+  computeTimeline(newBranch);
+  timelines.push(newBranch);
+  curBranch = timelines.length-1;
+  curStep = atStep+1;
+}
+
+function drawState() {
+  ctx.clearRect(0,0,700,410);
+  let branch = timelines[curBranch];
+  for(let i=0;i<branch.trace.length;i++){
+    let stepId = branch.trace[i], y = 60+i*50;
+    let isCurrent = (i===curStep);
+    ctx.fillStyle = isCurrent ? "#8ff78f" : "#4bdde6";
+    ctx.font = isCurrent ? "bold 19px monospace" : "17px monospace";
+    ctx.fillText((i+1)+": "+code[stepId][1], 54, y);
+    if(isCurrent){
+      ctx.beginPath(); ctx.moveTo(32,y-12); ctx.lineTo(52,y-5); ctx.lineTo(32,y+8); ctx.closePath();
+      ctx.fillStyle="#ffd646"; ctx.fill();
+    }
+  }
+  let vars = branch.vars[curStep]||{};
+  ctx.fillStyle="#eee"; ctx.font="15px monospace";
+  let vstr = Object.entries(vars).map(([k,v])=>k+": "+v).join("    ");
+  ctx.fillText("Vars: "+vstr, 52, 370);
+  ctx.font = "13px monospace";
+  ctx.fillStyle = "#adf";
+  ctx.fillText('Timeline: '+branch.label, 52, 28);
+  let y0 = 380;
+  ctx.fillText("Timeline tree:", 420, y0);
+  let yb = y0;
+  timelines.forEach((b, idx) => {
+    ctx.fillStyle = (idx===curBranch) ? "#f7b87c" : "#777";
+    ctx.fillText(b.label+(idx===0?" (main)":"")+(idx===curBranch?" [active]":""), 430, yb+20*idx+14);
+  });
+}
+
+function updatePanel(){
+  let html = `<b>Step: ${curStep+1} / ${timelines[curBranch].trace.length}</b><br>`;
+  html += "Move: ";
+  html += `<button onclick="if(curStep>0){curStep--;drawState();updatePanel();}">⏪ Back</button>`;
+  html += `<button onclick="if(curStep<timelines[curBranch].trace.length-1){curStep++;drawState();updatePanel();}">⏩ Forward</button><br><br>`;
+  let curCode = code[timelines[curBranch].trace[curStep]];
+  if(curCode[3] && curCode[3].fork){
+    html += `<b>Time fork! Select future:</b><br>`;
+    html += `<button onclick="forkTimeline(0);drawState();updatePanel();">Follow path 1</button>`;
+    html += `<button onclick="forkTimeline(1);drawState();updatePanel();">Follow path 2</button><br>`;
+  }
+  html += `<br><b>Timeline tree:</b><ul>`;
+  timelines.forEach((b,i)=> html+=`<li style="color:${i===curBranch?'#ffd57d':'#9fe'}">${b.label}${i===0?' (main)':''}${i===curBranch?' [active]':''}</li>`);
+  html+="</ul>";
+  html += `<div style="margin-top:15px;font-size:13px;color:#bbf">Change any fork in the trace. Each future branch and bug/no-bug outcome will be kept for easy navigation and replay!</div>`;
+  panel.innerHTML = html;
+}
+
+drawState(); updatePanel();
+</script>
+</body>
+</html>
